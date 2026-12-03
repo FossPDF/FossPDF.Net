@@ -23,11 +23,53 @@ namespace FossPDF.Elements.Text
 
         private bool FontFallbackApplied { get; set; } = false;
 
+        // The lines of the last layout request. Measure and Draw ask for the same lines several times per page;
+        // items with content that depends on the page (page numbers, embedded elements) are never cached.
+        private bool CanCacheLines { get; set; }
+        private List<TextLine>? CachedLines { get; set; }
+        private float CachedWidth { get; set; }
+        private float CachedHeight { get; set; }
+        private int CachedElementIndex { get; set; }
+        private int CachedQueueCount { get; set; }
+
+        private List<TextLine> GetLines(float availableWidth, float availableHeight)
+        {
+            if (CachedLines != null &&
+                CachedWidth == availableWidth &&
+                CachedHeight == availableHeight &&
+                CachedElementIndex == CurrentElementIndex &&
+                CachedQueueCount == RenderingQueue.Count)
+            {
+                return CachedLines;
+            }
+
+            var lines = DivideTextItemsIntoLines(availableWidth, availableHeight);
+
+            if (CanCacheLines)
+            {
+                CachedLines = lines;
+                CachedWidth = availableWidth;
+                CachedHeight = availableHeight;
+                CachedElementIndex = CurrentElementIndex;
+                CachedQueueCount = RenderingQueue.Count;
+            }
+
+            return lines;
+        }
+
         public void ResetState()
         {
             ApplyFontFallback();
             InitializeQueue();
             CurrentElementIndex = 0;
+            CachedLines = null;
+
+            CanCacheLines = true;
+            foreach (var item in Items)
+            {
+                if (item is TextBlockPageNumber || item is not TextBlockSpan)
+                    CanCacheLines = false;
+            }
 
             void InitializeQueue()
             {
@@ -68,24 +110,27 @@ namespace FossPDF.Elements.Text
         {
             SetDefaultAlignment();
 
-            if (!RenderingQueue.Any())
+            if (RenderingQueue.Count == 0)
                 return SpacePlan.FullRender(Size.Zero);
 
-            var lines = DivideTextItemsIntoLines(availableSpace.Width, availableSpace.Height).ToList();
+            var lines = GetLines(availableSpace.Width, availableSpace.Height);
 
-            if (!lines.Any())
+            if (lines.Count == 0)
                 return SpacePlan.Wrap();
 
-            var width = lines.Max(x => x.Width);
-            var height = lines.Sum(x => x.LineHeight);
+            var width = 0f;
+            var height = 0f;
+            var fullyRenderedItemsCount = 0;
+
+            foreach (var line in lines)
+            {
+                width = Math.Max(width, line.Width);
+                height += line.LineHeight;
+                fullyRenderedItemsCount += CountFinishedItems(line);
+            }
 
             if (width > availableSpace.Width + Size.Epsilon || height > availableSpace.Height + Size.Epsilon)
                 return SpacePlan.Wrap();
-
-            var fullyRenderedItemsCount = lines
-                .SelectMany(x => x.Elements)
-                .GroupBy(x => x.Item)
-                .Count(x => x.Any(y => y.Measurement.IsLast));
 
             if (fullyRenderedItemsCount == RenderingQueue.Count)
                 return SpacePlan.FullRender(width, height);
@@ -93,13 +138,28 @@ namespace FossPDF.Elements.Text
             return SpacePlan.PartialRender(width, height);
         }
 
+        // An item ends in exactly one line element, the one with the last measurement.
+        private static int CountFinishedItems(TextLine line)
+        {
+            var count = 0;
+
+            foreach (var element in line.Elements)
+            {
+                if (element.Measurement.IsLast)
+                    count++;
+            }
+
+            return count;
+        }
+
         internal override void Draw(Size availableSpace)
         {
             SetDefaultAlignment();
 
-            var lines = DivideTextItemsIntoLines(availableSpace.Width, availableSpace.Height).ToList();
+            var lines = GetLines(availableSpace.Width, availableSpace.Height);
+            CachedLines = null;
 
-            if (!lines.Any())
+            if (lines.Count == 0)
                 return;
 
             var topOffset = 0f;
@@ -107,8 +167,11 @@ namespace FossPDF.Elements.Text
             {
 
                 var leftOffset = 0f;
-                foreach (var item in line.Elements.Where(x => x.Measurement.Width > 0.0))
+                foreach (var item in line.Elements)
                 {
+                    if (!(item.Measurement.Width > 0.0))
+                        continue;
+
                     var itemOffset = GetItemAlignmentOffset(item.Measurement);
                     var textDrawingRequest = new TextDrawingRequest
                     {
@@ -136,18 +199,18 @@ namespace FossPDF.Elements.Text
                 topOffset += line.LineHeight;
             }
 
-            lines
-                .SelectMany(x => x.Elements)
-                .GroupBy(x => x.Item)
-                .Where(x => x.Any(y => y.Measurement.IsLast))
-                .Select(x => x.Key)
-                .ToList()
-                .ForEach(x => RenderingQueue.Dequeue());
+            var finishedItems = 0;
+            foreach (var line in lines)
+                finishedItems += CountFinishedItems(line);
 
-            var lastElementMeasurement = lines.Last().Elements.Last().Measurement;
+            for (var i = 0; i < finishedItems; i++)
+                RenderingQueue.Dequeue();
+
+            var lastLineElements = lines[lines.Count - 1].Elements;
+            var lastElementMeasurement = lastLineElements[lastLineElements.Count - 1].Measurement;
             CurrentElementIndex = lastElementMeasurement.IsLast ? 0 : lastElementMeasurement.NextIndex;
 
-            if (!RenderingQueue.Any())
+            if (RenderingQueue.Count == 0)
                 ResetState();
 
             float GetItemAlignmentOffset(TextMeasurementResult measurement)
@@ -175,25 +238,30 @@ namespace FossPDF.Elements.Text
             }
         }
 
-        public IEnumerable<TextLine> DivideTextItemsIntoLines(float availableWidth, float availableHeight)
+        public List<TextLine> DivideTextItemsIntoLines(float availableWidth, float availableHeight)
         {
-            var queue = new Queue<ITextBlockItem>(RenderingQueue);
+            // the rendering queue holds the tail of Items, in order: walk it by index instead of copying it
+            var nextItem = Items.Count - RenderingQueue.Count;
+            var firstItem = Items.Count > 0 ? Items[0] : null;
             var currentItemIndex = CurrentElementIndex;
             var currentHeight = 0f;
+            var lines = new List<TextLine>();
 
-            while (queue.Any())
+            while (nextItem < Items.Count)
             {
                 var line = GetNextLine();
 
-                if (!line.Elements.Any())
-                    yield break;
+                if (line.Elements.Count == 0)
+                    break;
 
                 if (currentHeight + line.LineHeight > availableHeight + Size.Epsilon)
-                    yield break;
+                    break;
 
                 currentHeight += line.LineHeight;
-                yield return line;
+                lines.Add(line);
             }
+
+            return lines;
 
             TextLine GetNextLine()
             {
@@ -203,10 +271,10 @@ namespace FossPDF.Elements.Text
 
                 while (true)
                 {
-                    if (!queue.Any())
+                    if (nextItem >= Items.Count)
                         break;
 
-                    var currentElement = queue.Peek();
+                    var currentElement = Items[nextItem];
 
                     var measurementRequest = new TextMeasurementRequest
                     {
@@ -216,8 +284,8 @@ namespace FossPDF.Elements.Text
                         StartIndex = currentItemIndex,
                         AvailableWidth = availableWidth - currentWidth,
 
-                        IsFirstElementInBlock = currentElement == Items.First(),
-                        IsFirstElementInLine = !currentLineElements.Any()
+                        IsFirstElementInBlock = currentElement == firstItem,
+                        IsFirstElementInLine = currentLineElements.Count == 0
                     };
 
                     var measurementResponse = currentElement.Measure(measurementRequest);
@@ -238,7 +306,7 @@ namespace FossPDF.Elements.Text
                         break;
 
                     currentItemIndex = 0;
-                    queue.Dequeue();
+                    nextItem++;
                 }
 
                 return TextLine.From(currentLineElements);

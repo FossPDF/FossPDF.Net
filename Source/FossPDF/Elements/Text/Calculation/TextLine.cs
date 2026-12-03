@@ -7,7 +7,7 @@ namespace FossPDF.Elements.Text.Calculation
 {
     internal class TextLine
     {
-        public ICollection<TextLineElement> Elements { get; private set; }
+        public List<TextLineElement> Elements { get; private set; }
 
         public float TextHeight { get; private set; }
         public float LineHeight { get; private set; }
@@ -17,7 +17,7 @@ namespace FossPDF.Elements.Text.Calculation
 
         public float Width { get; private set; }
 
-        public static TextLine From(ICollection<TextLineElement> elements)
+        public static TextLine From(List<TextLineElement> elements)
         {
             if (elements.Count == 0)
             {
@@ -27,8 +27,21 @@ namespace FossPDF.Elements.Text.Calculation
                 };
             }
 
-            var textHeight = elements.Max(x => x.Measurement.Height);
-            var lineHeight = elements.Max(x => x.Measurement.LineHeight * x.Measurement.Height);
+            var textHeight = float.MinValue;
+            var lineHeight = float.MinValue;
+            var ascent = float.MaxValue;
+            var descent = float.MinValue;
+            var width = 0f;
+
+            foreach (var element in elements)
+            {
+                var measurement = element.Measurement;
+                textHeight = Math.Max(textHeight, measurement.Height);
+                lineHeight = Math.Max(lineHeight, measurement.LineHeight * measurement.Height);
+                ascent = Math.Min(ascent, measurement.Ascent);
+                descent = Math.Max(descent, measurement.Descent);
+                width += measurement.Width;
+            }
 
             return new TextLine
             {
@@ -37,10 +50,10 @@ namespace FossPDF.Elements.Text.Calculation
                 TextHeight = textHeight,
                 LineHeight = lineHeight,
 
-                Ascent = elements.Min(x => x.Measurement.Ascent) - (lineHeight - textHeight) / 2,
-                Descent = elements.Max(x => x.Measurement.Descent) + (lineHeight - textHeight) / 2,
+                Ascent = ascent - (lineHeight - textHeight) / 2,
+                Descent = descent + (lineHeight - textHeight) / 2,
 
-                Width = elements.Sum(x => x.Measurement.Width)
+                Width = width
             };
         }
     }
