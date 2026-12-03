@@ -38,7 +38,7 @@ namespace FossPDF.Elements.Text
             for (var i = 0; i < text.Length; i += char.IsSurrogatePair(text, i) ? 2 : 1)
             {
                 var codepoint = char.ConvertToUtf32(text, i);
-                var newFallbackOption = MatchFallbackOption(fallbackOptions, codepoint);
+                var newFallbackOption = MatchFallbackOption(fallbackOptions, codepoint, fontManager);
 
                 if (newFallbackOption == spanFallbackOption)
                     continue;
@@ -80,11 +80,11 @@ namespace FossPDF.Elements.Text
                 }
             }
 
-            static FallbackOption MatchFallbackOption(ICollection<FallbackOption> fallbackOptions, int codepoint)
+            static FallbackOption MatchFallbackOption(ICollection<FallbackOption> fallbackOptions, int codepoint, DocumentSpecificFontManager fontManager)
             {
                 foreach (var fallbackOption in fallbackOptions)
                 {
-                    if (fallbackOption.Font.ContainsGlyph(codepoint))
+                    if (fontManager.ContainsGlyph(fallbackOption.Font, codepoint))
                         return fallbackOption;
                 }
 
@@ -136,6 +136,13 @@ namespace FossPDF.Elements.Text
                 else if (textBlockItem is TextBlockSpan textBlockSpan)
                 {
                     if (!Settings.CheckIfAllTextGlyphsAreAvailable && textBlockSpan.Style.Fallback == null)
+                    {
+                        yield return textBlockSpan;
+                        continue;
+                    }
+
+                    // the common case: the span's own font has every character, so the split would return the span unchanged
+                    if (pageContext.FontManager.ContainsAllGlyphs(pageContext.FontManager.ToFont(textBlockSpan.Style), textBlockSpan.Text))
                     {
                         yield return textBlockSpan;
                         continue;

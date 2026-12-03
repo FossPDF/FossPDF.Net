@@ -45,12 +45,13 @@ namespace FossPDF.Elements.Text.Items
                 IsFirstElementInLine = request.IsFirstElementInLine
             };
 
-            if (!MeasureCache.ContainsKey(cacheKey))
+            if (!MeasureCache.TryGetValue(cacheKey, out var result))
             {
-                MeasureCache[cacheKey] = MeasureWithoutCache(request);
+                result = MeasureWithoutCache(request);
+                MeasureCache[cacheKey] = result;
             }
 
-            return MeasureCache[cacheKey];
+            return result;
         }
 
         internal TextMeasurementResult? MeasureWithoutCache(TextMeasurementRequest request)
@@ -62,8 +63,7 @@ namespace FossPDF.Elements.Text.Items
             TextShapingResult ??= textShaper.Shape(Text);
 
             var fontMetrics = request.PageContext.FontManager.ToFontMetrics(Style);
-            var paintAsFont = request.PageContext.FontManager.ToFont(Style);
-            SpaceCodepoint ??= paintAsFont.Typeface.GetGlyphs(" ")[0];
+            SpaceCodepoint = textShaper.SpaceGlyph;
 
             var startIndex = request.StartIndex;
 
@@ -190,6 +190,9 @@ namespace FossPDF.Elements.Text.Items
             // if we're here post-subset, we need to re-shape the text because the glyph IDs will have changed
             var textShaper = request.PageContext.FontManager.ToTextShaper(Style);
             TextShapingResult ??= textShaper.Shape(Text);
+
+            if (request.Canvas is FreeCanvas)
+                return;
 
             var textDrawingCommand = TextShapingResult.PositionText(request.StartIndex, request.EndIndex, Style);
 

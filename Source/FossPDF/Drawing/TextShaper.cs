@@ -25,11 +25,33 @@ namespace FossPDF.Drawing
             TextStyle = textStyle;
         }
 
+        // Glyph extents never change for a shaper font; asking HarfBuzz once per distinct glyph instead of once per shaped glyph.
+        private readonly Dictionary<uint, (bool HasExtents, int XBearing, int Width)> _glyphExtents = new();
+
+        private Buffer? _buffer;
+
+        private Buffer CreateBuffer()
+        {
+            var buffer = new Buffer();
+            _fontManager.SafeToDisposeAtSubsetTime.Add(buffer);
+            return buffer;
+        }
+
+        private ushort? _spaceGlyph;
+
+        /// <summary>The glyph this shaper's font draws a space with.</summary>
+        internal ushort SpaceGlyph => _spaceGlyph ??= _fontManager.ToFont(TextStyle).Typeface.GetGlyphs(" ")[0];
+
         public TextShapingResult Shape(string text)
         {
-            using var buffer = new Buffer();
+            // each of these is a dictionary lookup keyed by the whole TextStyle record: resolve them once per call
+            var shaperFont = ShaperFont;
+            var paint = Paint;
 
-            PopulateBufferWithText(buffer, text);
+            var buffer = _buffer ??= CreateBuffer();
+            buffer.ClearContents();
+
+            PopulateBufferWithText(buffer, text, paint);
             buffer.GuessSegmentProperties();
 
             if (TextStyle.Direction == TextDirection.LeftToRight)
@@ -38,20 +60,20 @@ namespace FossPDF.Drawing
             if (TextStyle.Direction == TextDirection.RightToLeft)
                 buffer.Direction = Direction.RightToLeft;
 
-            ShaperFont.Shape(buffer);
+            shaperFont.Shape(buffer);
 
             var length = buffer.Length;
-            var glyphInfos = buffer.GlyphInfos;
-            var glyphPositions = buffer.GlyphPositions;
+            var glyphInfos = buffer.GetGlyphInfoSpan();
+            var glyphPositions = buffer.GetGlyphPositionSpan();
 
-            var scaleY = Paint.TextSize / FontShapingScale;
-            var scaleX = scaleY * Paint.TextScaleX;
+            var scaleY = paint.TextSize / FontShapingScale;
+            var scaleX = scaleY * paint.TextScaleX;
 
             var xOffset = 0f;
             var yOffset = 0f;
 
             // used for letter spacing calculation
-            var lastCluster = glyphInfos.LastOrDefault().Cluster;
+            var lastCluster = length > 0 ? glyphInfos[length - 1].Cluster : 0;
             var letterSpacing = (TextStyle.LetterSpacing ?? 0) * (TextStyle.Size ?? 16);
 
             var glyphs = new ShapedGlyph[length];
@@ -60,7 +82,16 @@ namespace FossPDF.Drawing
 
             for (var i = 0; i < length; i++)
             {
-                var hasExtents = ShaperFont.TryGetGlyphExtents(glyphInfos[i].Codepoint, out var extents);
+                var glyphId = glyphInfos[i].Codepoint;
+
+                if (!_glyphExtents.TryGetValue(glyphId, out var extents))
+                {
+                    var found = shaperFont.TryGetGlyphExtents(glyphId, out var nativeExtents);
+                    extents = (found, nativeExtents.XBearing, nativeExtents.Width);
+                    _glyphExtents[glyphId] = extents;
+                }
+
+                var hasExtents = extents.HasExtents;
                 float? lBearing = hasExtents ? scaleX * extents.XBearing : null;
                 float? rBearing = hasExtents
                     ? scaleX * (glyphPositions[i].XAdvance - (extents.Width + extents.XBearing))
@@ -97,7 +128,10 @@ namespace FossPDF.Drawing
             if (glyphs.Length > 0)
             {
                 // normalise all the glyphs so they start at no further to the left than X=0
-                var minX = glyphs.Min(g => g.Position.X);
+                var minX = glyphs[0].Position.X;
+                for (var i = 1; i < glyphs.Length; i++)
+                    minX = Math.Min(minX, glyphs[i].Position.X);
+
                 for (var i = 0; i < glyphs.Length; i++)
                 {
                     glyphs[i].Position.X -= minX;
@@ -107,9 +141,9 @@ namespace FossPDF.Drawing
             return new TextShapingResult(buffer.Direction, glyphs, scaleX, scaleY, _fontManager);
         }
 
-        void PopulateBufferWithText(Buffer buffer, string text)
+        void PopulateBufferWithText(Buffer buffer, string text, SKPaint paint)
         {
-            var encoding = Paint.TextEncoding;
+            var encoding = paint.TextEncoding;
 
             if (encoding == SKTextEncoding.Utf8)
                 buffer.AddUtf8(text);
@@ -263,8 +297,9 @@ namespace FossPDF.Drawing
                 return null;
 
             // renormalise the fuckers
-            var minX = Glyphs[startIndex..(endIndex + 1)]
-                .Min(g => g.Position.X);
+            var minX = Glyphs[startIndex].Position.X;
+            for (var i = startIndex + 1; i <= endIndex; i++)
+                minX = Math.Min(minX, Glyphs[i].Position.X);
 
 
             using var skTextBlobBuilder = new SKTextBlobBuilder();
@@ -278,10 +313,9 @@ namespace FossPDF.Drawing
             {
                 var runIndex = sourceIndex - startIndex;
 
-                glyphSpan[runIndex] = this[sourceIndex].Codepoint;
-                positionSpan[runIndex] = new SKPoint(
-                    this[sourceIndex].Position.X - minX,
-                    this[sourceIndex].Position.Y);
+                ref readonly var glyph = ref (Direction == Direction.LeftToRight ? ref Glyphs[sourceIndex] : ref Glyphs[Glyphs.Length - 1 - sourceIndex]);
+                glyphSpan[runIndex] = glyph.Codepoint;
+                positionSpan[runIndex] = new SKPoint(glyph.Position.X - minX, glyph.Position.Y);
             }
 
             var firstVisualCharacterIndex = Direction == Direction.LeftToRight
