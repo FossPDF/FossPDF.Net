@@ -71,7 +71,7 @@ namespace FossPDF.Elements.Text.Items
             // ignore leading spaces
             if (request is { IsFirstElementInBlock: false, IsFirstElementInLine: true })
             {
-                while (startIndex < TextShapingResult.Length && Text[startIndex] == SpaceCodepoint)
+                while (startIndex < TextShapingResult.Length && TextShapingResult[startIndex].Codepoint == SpaceCodepoint)
                     startIndex++;
             }
 

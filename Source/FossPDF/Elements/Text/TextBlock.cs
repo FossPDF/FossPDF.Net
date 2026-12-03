@@ -107,9 +107,11 @@ namespace FossPDF.Elements.Text
             {
 
                 var leftOffset = 0f;
+                var lineEmptySpace = GetLineEmptySpace(line);
+
                 foreach (var item in line.Elements.Where(x => x.Measurement.Width > 0.0))
                 {
-                    var itemOffset = GetItemAlignmentOffset(item.Measurement);
+                    var itemOffset = GetItemAlignmentOffset(item.Measurement, lineEmptySpace);
                     var textDrawingRequest = new TextDrawingRequest
                     {
                         Canvas = Canvas,
@@ -150,13 +152,21 @@ namespace FossPDF.Elements.Text
             if (!RenderingQueue.Any())
                 ResetState();
 
-            float GetItemAlignmentOffset(TextMeasurementResult measurement)
+            // The free space of a line is a property of the whole line, not of each item in it.
+            float GetLineEmptySpace(TextLine line)
             {
-                var visualWidth = measurement.Width
-                                  - measurement.FirstGlyphBearing
-                                  + measurement.LastGlyphBearing;
+                var first = line.Elements.First().Measurement;
+                var last = line.Elements.Last().Measurement;
 
-                var emptySpace = availableSpace.Width - visualWidth;
+                var visualWidth = line.Width
+                                  - first.FirstGlyphBearing
+                                  + last.LastGlyphBearing;
+
+                return availableSpace.Width - visualWidth;
+            }
+
+            float GetItemAlignmentOffset(TextMeasurementResult measurement, float emptySpace)
+            {
 
                 return Alignment switch
                 {
