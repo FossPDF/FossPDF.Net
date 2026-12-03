@@ -63,8 +63,7 @@ namespace FossPDF.Elements.Text.Items
             TextShapingResult ??= textShaper.Shape(Text);
 
             var fontMetrics = request.PageContext.FontManager.ToFontMetrics(Style);
-            var paintAsFont = request.PageContext.FontManager.ToFont(Style);
-            SpaceCodepoint ??= paintAsFont.Typeface.GetGlyphs(" ")[0];
+            SpaceCodepoint = textShaper.SpaceGlyph;
 
             var startIndex = request.StartIndex;
 

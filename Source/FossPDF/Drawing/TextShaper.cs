@@ -28,13 +28,28 @@ namespace FossPDF.Drawing
         // Glyph extents never change for a shaper font; asking HarfBuzz once per distinct glyph instead of once per shaped glyph.
         private readonly Dictionary<uint, (bool HasExtents, int XBearing, int Width)> _glyphExtents = new();
 
+        private Buffer? _buffer;
+
+        private Buffer CreateBuffer()
+        {
+            var buffer = new Buffer();
+            _fontManager.SafeToDisposeAtSubsetTime.Add(buffer);
+            return buffer;
+        }
+
+        private ushort? _spaceGlyph;
+
+        /// <summary>The glyph this shaper's font draws a space with.</summary>
+        internal ushort SpaceGlyph => _spaceGlyph ??= _fontManager.ToFont(TextStyle).Typeface.GetGlyphs(" ")[0];
+
         public TextShapingResult Shape(string text)
         {
             // each of these is a dictionary lookup keyed by the whole TextStyle record: resolve them once per call
             var shaperFont = ShaperFont;
             var paint = Paint;
 
-            using var buffer = new Buffer();
+            var buffer = _buffer ??= CreateBuffer();
+            buffer.ClearContents();
 
             PopulateBufferWithText(buffer, text, paint);
             buffer.GuessSegmentProperties();

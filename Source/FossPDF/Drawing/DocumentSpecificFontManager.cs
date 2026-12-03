@@ -26,8 +26,39 @@ namespace FossPDF.Drawing
         // Crucially, DOESN'T contain stuff we inherit from the global FontManager:
         public ConcurrentBag<IDisposable> SafeToDisposeAtSubsetTime { get; init; } = new();
 
+        private readonly Dictionary<SKFont, Dictionary<int, bool>> _glyphAvailability = new();
+
+        internal bool ContainsGlyph(SKFont font, int codepoint)
+        {
+            if (!_glyphAvailability.TryGetValue(font, out var known))
+            {
+                known = new Dictionary<int, bool>();
+                _glyphAvailability[font] = known;
+            }
+
+            if (!known.TryGetValue(codepoint, out var available))
+            {
+                available = font.ContainsGlyph(codepoint);
+                known[codepoint] = available;
+            }
+
+            return available;
+        }
+
+        internal bool ContainsAllGlyphs(SKFont font, string text)
+        {
+            for (var i = 0; i < text.Length; i += char.IsSurrogatePair(text, i) ? 2 : 1)
+            {
+                if (!ContainsGlyph(font, char.ConvertToUtf32(text, i)))
+                    return false;
+            }
+
+            return true;
+        }
+
         public void ClearCacheReadyForSubsets()
         {
+            _glyphAvailability.Clear();
             foreach (var disposable in SafeToDisposeAtSubsetTime)
             {
                 disposable.Dispose();
