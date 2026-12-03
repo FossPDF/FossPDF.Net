@@ -191,6 +191,9 @@ namespace FossPDF.Elements.Text.Items
             var textShaper = request.PageContext.FontManager.ToTextShaper(Style);
             TextShapingResult ??= textShaper.Shape(Text);
 
+            if (request.Canvas is FreeCanvas)
+                return;
+
             var textDrawingCommand = TextShapingResult.PositionText(request.StartIndex, request.EndIndex, Style);
 
             if (Style.BackgroundColor != Colors.Transparent)

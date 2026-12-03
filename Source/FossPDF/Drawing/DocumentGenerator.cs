@@ -94,6 +94,13 @@ namespace FossPDF.Drawing
             };
             RenderPass(pageContext, new FreeCanvas(), content, debuggingState);
 
+            if (pageContext.FontManager.SubsetCallback == null)
+            {
+                RenderPass(pageContext, canvas, content, debuggingState);
+                pageContext.FontManager.DisposeDocumentSpecificObjects();
+                return pageContext.GetPageNumbers();
+            }
+
             // interrogate all TextBlockSpans
             var allMyFuckingGlyphs = new Dictionary<Font, HashSet<uint>>();
             var typeFaceToGlyphs = new Dictionary<SKTypeface, HashSet<uint>>();
