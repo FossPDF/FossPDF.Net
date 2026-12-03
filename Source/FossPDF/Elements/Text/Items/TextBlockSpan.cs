@@ -45,12 +45,13 @@ namespace FossPDF.Elements.Text.Items
                 IsFirstElementInLine = request.IsFirstElementInLine
             };
 
-            if (!MeasureCache.ContainsKey(cacheKey))
+            if (!MeasureCache.TryGetValue(cacheKey, out var result))
             {
-                MeasureCache[cacheKey] = MeasureWithoutCache(request);
+                result = MeasureWithoutCache(request);
+                MeasureCache[cacheKey] = result;
             }
 
-            return MeasureCache[cacheKey];
+            return result;
         }
 
         internal TextMeasurementResult? MeasureWithoutCache(TextMeasurementRequest request)
