@@ -140,6 +140,12 @@ namespace FossPDF.Drawing
                 if (glyphCodepoints == null) continue;
 
                 var shaperFont = fontManager.ToShaperFont(span.Style);
+
+                // A page number is shaped again for every page, and a total is only known after the
+                // first pass, so not every number it will show has been shaped yet. Keep all digits.
+                if (span is TextBlockPageNumber)
+                    glyphCodepoints.AddRange(GetDigitGlyphs(shaperFont));
+
                 typeFaceToShaperFont[fontManager.ToFont(span.Style).Typeface] = shaperFont;
                 var existingList = allMyFuckingGlyphs.TryGetValue(shaperFont, out var glyphList)
                     ? glyphList
@@ -161,6 +167,15 @@ namespace FossPDF.Drawing
                 span.ClearTextShapingResult();
 
                 allMyFuckingGlyphs[shaperFont] = existingList;
+            }
+        }
+
+        private static IEnumerable<uint> GetDigitGlyphs(Font shaperFont)
+        {
+            foreach (var digit in "0123456789")
+            {
+                if (shaperFont.TryGetGlyph(digit, out var glyph))
+                    yield return glyph;
             }
         }
 
