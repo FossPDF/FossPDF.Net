@@ -21,7 +21,7 @@ namespace FossPDF.Elements.Text.Items
         private Dictionary<MeasurementCacheKey, TextMeasurementResult?> MeasureCache = new ();
         protected virtual bool EnableTextCache => true;
 
-        public void ClearTextShapingResult()
+        public virtual void ClearTextShapingResult()
         {
             TextShapingResult = null;
         }
@@ -164,7 +164,7 @@ namespace FossPDF.Elements.Text.Items
             return isFirstElementInLine ? (endIndex, endIndex + 1) : null;
         }
 
-        public List<uint>? GetGlyphCodepoints()
+        public virtual List<uint>? GetGlyphCodepoints()
         {
             if (TextShapingResult == null)
             {
