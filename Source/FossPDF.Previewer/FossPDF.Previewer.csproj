@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
     <PropertyGroup>
         <Authors>MarcinZiabek</Authors>
@@ -27,6 +27,10 @@
 
     <ItemGroup>
         <AvaloniaResource Include="Resources\Logo.png" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <Compile Include="..\FossPDF\Previewer\PreviewerProtocol.cs" Link="PreviewerProtocol.cs" />
     </ItemGroup>
 
     <ItemGroup>
