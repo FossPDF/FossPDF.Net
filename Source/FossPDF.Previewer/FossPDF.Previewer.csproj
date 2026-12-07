@@ -30,6 +30,10 @@
     </ItemGroup>
 
     <ItemGroup>
+        <Compile Include="..\FossPDF\Previewer\PreviewerProtocol.cs" Link="PreviewerProtocol.cs" />
+    </ItemGroup>
+
+    <ItemGroup>
         <EmbeddedResource Include="Resources\Logo.png" />
         <None Include="Resources\Logo.png" Pack="true" PackagePath="\" />
         <None Include="Resources\PackageReadme.md" Pack="true" PackagePath="\" />

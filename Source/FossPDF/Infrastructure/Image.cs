@@ -8,9 +8,10 @@ public class Image : IDisposable
 {
     internal SKImage SkImage { get; }
 
-    private Image(SKImage image)
+    private Image(SKImage? image)
     {
-        SkImage = image;
+        SkImage = image ?? throw new ArgumentException(
+            "Cannot decode the provided image. Please make sure that it is a valid image file in a supported format (e.g. PNG, JPEG, WEBP).");
     }
 
     public void Dispose()

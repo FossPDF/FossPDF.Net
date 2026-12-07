@@ -29,6 +29,8 @@ namespace FossPDF.Previewer
                 BaseAddress = new Uri($"http://localhost:{port}/"),
                 Timeout = TimeSpan.FromSeconds(1)
             };
+
+            HttpClient.DefaultRequestHeaders.Add(PreviewerProtocol.ClientHeaderName, PreviewerProtocol.ClientHeaderValue);
         }
 
         public async Task Connect()
@@ -153,7 +155,11 @@ namespace FossPDF.Previewer
 
             multipartContent.Add(JsonContent.Create(command), "command");
 
-            using var _ = await HttpClient.PostAsync("/update/preview", multipartContent);
+            using var response = await HttpClient.PostAsync("/update/preview", multipartContent);
+
+            if (!response.IsSuccessStatusCode)
+                throw new Exception($"The FossPDF Previewer rejected the document update (HTTP {(int)response.StatusCode}). " +
+                                    "Please make sure that the FossPDF library and the FossPDF Previewer tool have the same version.");
 
             foreach (var picture in pictures)
                 picture.Picture.Dispose();

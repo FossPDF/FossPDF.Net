@@ -13,8 +13,9 @@ namespace FossPDF.Elements.Table
         public List<TableColumnDefinition> Columns { get; set; } = new();
         public List<TableCell> Cells { get; set; } = new();
         public List<TableCell> AllCells { get; set; } = new();
-        public Dictionary<int, float> ColumnsWidth { get; set; } = new();
-        public Action<Dictionary<int, float>> AfterUpdateColumnsWidth { get; set; }
+
+        // shared by the header, content and footer tables, so all three use the same column widths
+        public TableColumnWidthCache ColumnWidthCache { get; set; } = new();
 
         public bool ExtendLastCellsToTableBottom { get; set; }
         
@@ -150,84 +151,104 @@ namespace FossPDF.Elements.Table
         
         private void UpdateColumnsWidth(float availableWidth)
         {
-            if (ColumnsWidth.Any())
+            // fixed columns are cheap to compute and depend only on the available width
+            if (!Columns.Any(x => x.AllowShrink || x.AllowGrow))
             {
-                foreach (var column in Columns)
-                {
-                    column.Width = ColumnsWidth[Columns.IndexOf(column)];
-                }
+                SetRelativeAndConstantWidths(availableWidth);
                 return;
             }
 
+            // auto-sized columns measure every cell, so cache the result per available width;
+            // the table may be measured at several widths (e.g. inside ScaleToFit or Row.AutoItem)
+            if (!ColumnWidthCache.TryGetValue(availableWidth, out var widths))
+            {
+                widths = CalculateAutoSizedWidths(availableWidth);
+                ColumnWidthCache[availableWidth] = widths;
+            }
+
+            for (var i = 0; i < Columns.Count; i++)
+                Columns[i].Width = widths[i];
+        }
+
+        private void SetRelativeAndConstantWidths(float availableWidth)
+        {
             var constantWidth = Columns.Sum(x => x.ConstantSize);
             var relativeWidth = Columns.Sum(x => x.RelativeSize);
 
             var widthPerRelativeUnit = (relativeWidth > 0) ? (availableWidth - constantWidth) / relativeWidth : 0;
-            
+
             foreach (var column in Columns)
-            {
                 column.Width = column.ConstantSize + column.RelativeSize * widthPerRelativeUnit;
-            }
+        }
 
-            var cells = AllCells.Where(c => c is { ColumnSpan: 1, RowSpan: 1 });
+        private float[] CalculateAutoSizedWidths(float availableWidth)
+        {
+            SetRelativeAndConstantWidths(availableWidth);
 
-            foreach (var column in Columns.Where(c => c.AllowShrink))
+            var singleCells = AllCells.Where(c => c is { ColumnSpan: 1, RowSpan: 1 }).ToList();
+            var naturalWidths = new Dictionary<int, float>();
+
+            // the widest single-column cell in the column; a column with no such cells keeps its width
+            float GetNaturalWidth(int index)
             {
-                var index = Columns.IndexOf(column);
-                var cellsInColumn = cells.Where(c => c.Column == index + 1);
-                if (cellsInColumn.Any())
-                {
-                    ColumnsWidth.Add(index, cellsInColumn.Max(c => c.Measure(Size.Max).Width));
-                    column.Width = Math.Min(column.Width, ColumnsWidth[index]);
-                }
+                if (naturalWidths.TryGetValue(index, out var cached))
+                    return cached;
+
+                var cellsInColumn = singleCells.Where(c => c.Column == index + 1).ToList();
+
+                var width = cellsInColumn.Any()
+                    ? cellsInColumn.Max(c => c.Measure(Size.Max).Width)
+                    : Columns[index].Width;
+
+                naturalWidths[index] = width;
+                return width;
             }
+
+            for (var index = 0; index < Columns.Count; index++)
+            {
+                var column = Columns[index];
+
+                if (column.AllowShrink)
+                    column.Width = Math.Min(column.Width, GetNaturalWidth(index));
+            }
+
+            var growingColumns = Enumerable
+                .Range(0, Columns.Count)
+                .Where(index => Columns[index].AllowGrow)
+                .ToList();
 
             var remainingWidth = availableWidth - Columns.Sum(c => c.Width);
-            while (remainingWidth > 0)
+
+            while (remainingWidth > Size.Epsilon && growingColumns.Any())
             {
-                var columnsThatGrow = Columns.Where(c => c.AllowGrow).ToList();
-                var growStep = remainingWidth / columnsThatGrow.Count;
+                var growStep = remainingWidth / growingColumns.Count;
                 var anyColumnHasGrown = false;
-                foreach (var column in columnsThatGrow)
+
+                foreach (var index in growingColumns)
                 {
-                    var index = Columns.IndexOf(column);
-                    var cellsInColumn = cells.Where(c => c.Column == index + 1);
-                    if (!ColumnsWidth.ContainsKey(index))
-                    {
-                        ColumnsWidth.Add(index, cellsInColumn.Max(c => c.Measure(Size.Max).Width));
-                    }
-                    var newWidth = Math.Min(column.Width + growStep, ColumnsWidth[index]);
-                    if (newWidth > column.Width)
-                    {
+                    var column = Columns[index];
+                    var newWidth = Math.Min(column.Width + growStep, Math.Max(column.Width, GetNaturalWidth(index)));
+
+                    if (newWidth > column.Width + Size.Epsilon)
                         anyColumnHasGrown = true;
-                    }
+
                     column.Width = newWidth;
                     remainingWidth = availableWidth - Columns.Sum(c => c.Width);
-                    if (remainingWidth <= 0)
-                    {
+
+                    if (remainingWidth <= Size.Epsilon)
                         break;
-                    }
                 }
+
                 if (!anyColumnHasGrown)
-                {
                     break;
-                }
             }
 
             if (remainingWidth > 0)
-            {
                 Columns.Last().Width += remainingWidth;
-            }
 
-            foreach (var column in Columns)
-            {
-                // Add missing columns, that don't auto size.
-                ColumnsWidth[Columns.IndexOf(column)] = column.Width;
-            }
-
-            AfterUpdateColumnsWidth?.Invoke(ColumnsWidth);
+            return Columns.Select(x => x.Width).ToArray();
         }
-        
+
         private ICollection<TableCellRenderingCommand> PlanLayout(Size availableSpace)
         {
             var columnOffsets = GetColumnLeftOffsets(Columns);

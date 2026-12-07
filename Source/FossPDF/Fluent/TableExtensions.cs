@@ -92,21 +92,15 @@ namespace FossPDF.Fluent
 
             List<TableCell> allTableCells = new();
             var tables = new List<Table>() { HeaderTable, ContentTable, FooterTable };
+            var columnWidthCache = new TableColumnWidthCache();
+
             foreach (var table in tables)
-            {
                 allTableCells.AddRange(table.Cells);
-                table.AfterUpdateColumnsWidth += (columnsWidth) =>
-                {
-                    foreach (var table in tables)
-                    {
-                        table.ColumnsWidth = columnsWidth;
-                    }
-                };
-            }
 
             foreach (var table in tables)
             {
                 table.AllCells = allTableCells;
+                table.ColumnWidthCache = columnWidthCache;
             }
 
             ConfigureTable(HeaderTable);

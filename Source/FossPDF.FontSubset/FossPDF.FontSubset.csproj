@@ -8,8 +8,6 @@
         <PackageReadmeFile>PackageReadme.md</PackageReadmeFile>
         <PackageLicenseExpression>MIT</PackageLicenseExpression>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-        <!-- WE WANT AN EXE -->
-        <OutputType>Exe</OutputType>
     </PropertyGroup>
 
     <ItemGroup>

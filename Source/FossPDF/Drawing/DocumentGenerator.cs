@@ -94,23 +94,13 @@ namespace FossPDF.Drawing
             };
             RenderPass(pageContext, new FreeCanvas(), content, debuggingState);
 
-            // interrogate all TextBlockSpans
-            var allMyFuckingGlyphs = new Dictionary<Font, HashSet<uint>>();
-            var typeFaceToGlyphs = new Dictionary<SKTypeface, HashSet<uint>>();
-            var typeFaceToShaperFont = new Dictionary<SKTypeface, Font>();
-
-            content.VisitChildren(el =>
+            if (documentSpecificFontManager.HasSubsetCallback)
             {
-                ProcessElementPrepareForSubsetting(el, allMyFuckingGlyphs, typeFaceToGlyphs, typeFaceToShaperFont, pageContext.FontManager);
-            });
+                SubsetFonts(content, documentSpecificFontManager);
 
-            var reqs = typeFaceToGlyphs.Select(entry => new FontToBeSubset
-            {
-                Glyphs = entry.Value, Typeface = entry.Key,
-                ShaperFont = typeFaceToShaperFont[entry.Key]
-            }).ToList();
-            pageContext.FontManager.FireSubsetCallback(reqs);
-            RenderPass(pageContext, new FreeCanvas(), content, debuggingState);
+                // re-layout with the subset fonts (glyph IDs have changed)
+                RenderPass(pageContext, new FreeCanvas(), content, debuggingState);
+            }
 
             RenderPass(pageContext, canvas, content, debuggingState);
             pageContext.FontManager.DisposeDocumentSpecificObjects();
@@ -118,49 +108,63 @@ namespace FossPDF.Drawing
             return pageContext.GetPageNumbers();
         }
 
-        private static void ProcessElementPrepareForSubsetting(Element? el,
-            IDictionary<Font, HashSet<uint>> allMyFuckingGlyphs,
-            IDictionary<SKTypeface, HashSet<uint>> typeFaceToGlyphs, Dictionary<SKTypeface, Font> typeFaceToShaperFont,
+        private static void SubsetFonts(Container content, DocumentSpecificFontManager fontManager)
+        {
+            var typefaceToGlyphs = new Dictionary<SKTypeface, HashSet<uint>>();
+            var typefaceToShaperFont = new Dictionary<SKTypeface, Font>();
+
+            content.VisitChildren(element => CollectGlyphsForSubsetting(element, typefaceToGlyphs, typefaceToShaperFont, fontManager));
+
+            var requests = typefaceToGlyphs
+                .Select(entry => new FontToBeSubset
+                {
+                    Glyphs = entry.Value,
+                    Typeface = entry.Key,
+                    ShaperFont = typefaceToShaperFont[entry.Key]
+                })
+                .ToList();
+
+            fontManager.FireSubsetCallback(requests);
+        }
+
+        private static void CollectGlyphsForSubsetting(Element? element,
+            IDictionary<SKTypeface, HashSet<uint>> typefaceToGlyphs,
+            IDictionary<SKTypeface, Font> typefaceToShaperFont,
             DocumentSpecificFontManager fontManager)
         {
-            if (el is DynamicHost dh)
+            if (element is DynamicHost dynamicHost)
             {
-                // these are rather annoying "black boxes", but we can reach
-                // inside them and use the TextBlocks cached on the DynamicHost
-                foreach (var textBlock in dh.GetTextBlocks())
-                {
-                    ProcessElementPrepareForSubsetting(textBlock, allMyFuckingGlyphs, typeFaceToGlyphs, typeFaceToShaperFont, fontManager);
-                }
+                // dynamic components are "black boxes", but the host keeps the text blocks it generated
+                foreach (var hostedTextBlock in dynamicHost.GetTextBlocks())
+                    CollectGlyphsForSubsetting(hostedTextBlock, typefaceToGlyphs, typefaceToShaperFont, fontManager);
             }
-            if (el is not TextBlock tb) return;
-            foreach (var textBlockItem in tb.Items)
+
+            if (element is not TextBlock textBlock)
+                return;
+
+            foreach (var textBlockItem in textBlock.Items)
             {
-                if (textBlockItem is not TextBlockSpan span) continue;
-                var glyphCodepoints = span.GetGlyphCodepoints();
-                if (glyphCodepoints == null) continue;
+                if (textBlockItem is not TextBlockSpan span)
+                    continue;
 
-                var shaperFont = fontManager.ToShaperFont(span.Style);
-                typeFaceToShaperFont[fontManager.ToFont(span.Style).Typeface] = shaperFont;
-                var existingList = allMyFuckingGlyphs.TryGetValue(shaperFont, out var glyphList)
-                    ? glyphList
-                    : new HashSet<uint>();
-                foreach (var glyphCodepoint in glyphCodepoints)
+                var glyphs = span.GetGlyphCodepoints(fontManager);
+
+                if (glyphs != null)
                 {
-                    existingList.Add(glyphCodepoint);
+                    var typeface = fontManager.ToFont(span.Style).Typeface;
+                    typefaceToShaperFont[typeface] = fontManager.ToShaperFont(span.Style);
+
+                    if (!typefaceToGlyphs.TryGetValue(typeface, out var glyphSet))
+                    {
+                        glyphSet = new HashSet<uint>();
+                        typefaceToGlyphs[typeface] = glyphSet;
+                    }
+
+                    glyphSet.UnionWith(glyphs);
                 }
 
-                var existingTfList = typeFaceToGlyphs.TryGetValue(fontManager.ToFont(span.Style).Typeface, out var glyphListTf)
-                    ? glyphListTf
-                    : new HashSet<uint>();
-                foreach (var glyphCodepoint in glyphCodepoints)
-                {
-                    existingTfList.Add(glyphCodepoint);
-                }
-
-                typeFaceToGlyphs[fontManager.ToFont(span.Style).Typeface] = existingTfList;
+                // only after copying the glyphs: this also empties the span's glyph set
                 span.ClearTextShapingResult();
-
-                allMyFuckingGlyphs[shaperFont] = existingList;
             }
         }
 

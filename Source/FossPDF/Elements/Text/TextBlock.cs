@@ -107,9 +107,14 @@ namespace FossPDF.Elements.Text
             {
 
                 var leftOffset = 0f;
-                foreach (var item in line.Elements.Where(x => x.Measurement.Width > 0.0))
+                var lineItems = line.Elements.Where(x => x.Measurement.Width > 0.0).ToList();
+
+                // alignment applies to the whole line, not to each span separately
+                var lineOffset = GetLineAlignmentOffset(lineItems);
+
+                foreach (var item in lineItems)
                 {
-                    var itemOffset = GetItemAlignmentOffset(item.Measurement);
+                    var itemOffset = lineOffset;
                     var textDrawingRequest = new TextDrawingRequest
                     {
                         Canvas = Canvas,
@@ -150,25 +155,34 @@ namespace FossPDF.Elements.Text
             if (!RenderingQueue.Any())
                 ResetState();
 
-            float GetItemAlignmentOffset(TextMeasurementResult measurement)
+            float GetLineAlignmentOffset(List<TextLineElement> lineItems)
             {
-                var visualWidth = measurement.Width
-                                  - measurement.FirstGlyphBearing
-                                  + measurement.LastGlyphBearing;
+                if (!lineItems.Any())
+                    return 0;
+
+                // same formula as for a single span, applied to the line as a whole:
+                // the bearing of the line's first and last glyph, and the width of all its spans
+                var firstGlyphBearing = lineItems.First().Measurement.FirstGlyphBearing;
+                var lastGlyphBearing = lineItems.Last().Measurement.LastGlyphBearing;
+                var lineWidth = lineItems.Sum(x => x.Measurement.Width);
+
+                var visualWidth = lineWidth
+                                  - firstGlyphBearing
+                                  + lastGlyphBearing;
 
                 var emptySpace = availableSpace.Width - visualWidth;
 
                 return Alignment switch
                 {
                     HorizontalAlignment.Left => ContentDirection == ContentDirection.LeftToRight
-                        ? -measurement.FirstGlyphBearing
-                        : emptySpace + measurement.FirstGlyphBearing,
+                        ? -firstGlyphBearing
+                        : emptySpace + firstGlyphBearing,
 
                     HorizontalAlignment.Right => ContentDirection == ContentDirection.LeftToRight
-                        ? emptySpace - measurement.FirstGlyphBearing
-                        : -measurement.FirstGlyphBearing,
+                        ? emptySpace - firstGlyphBearing
+                        : -firstGlyphBearing,
 
-                    HorizontalAlignment.Center => (emptySpace / 2) - measurement.FirstGlyphBearing,
+                    HorizontalAlignment.Center => (emptySpace / 2) - firstGlyphBearing,
 
                     _ => 0
                 };

@@ -18,12 +18,33 @@ namespace FossPDF.Elements.Text.Items
         private TextShapingResult? TextShapingResult { get; set; }
         private ushort? SpaceCodepoint { get; set; }
 
+        // every glyph shaped by this span since the last reset; the text of some spans
+        // (e.g. page numbers) changes between pages, so the last shaping result is not enough
+        private HashSet<uint> UsedGlyphs { get; } = new();
+
         private Dictionary<MeasurementCacheKey, TextMeasurementResult?> MeasureCache = new ();
         protected virtual bool EnableTextCache => true;
 
+        /// <summary>
+        /// Drops everything derived from the current font. Must be called after font subsetting,
+        /// because the subset font has different glyph IDs.
+        /// </summary>
         public void ClearTextShapingResult()
         {
             TextShapingResult = null;
+            SpaceCodepoint = null;
+            MeasureCache.Clear();
+            UsedGlyphs.Clear();
+        }
+
+        private TextShapingResult Shape(TextShaper textShaper)
+        {
+            var result = textShaper.Shape(Text);
+
+            for (var i = 0; i < result.Length; i++)
+                UsedGlyphs.Add(result[i].Codepoint);
+
+            return result;
         }
 
         private record struct MeasurementCacheKey
@@ -59,7 +80,7 @@ namespace FossPDF.Elements.Text.Items
                 TextShapingResult = null;
 
             var textShaper = request.PageContext.FontManager.ToTextShaper(Style);
-            TextShapingResult ??= textShaper.Shape(Text);
+            TextShapingResult ??= Shape(textShaper);
 
             var fontMetrics = request.PageContext.FontManager.ToFontMetrics(Style);
             var paintAsFont = request.PageContext.FontManager.ToFont(Style);
@@ -164,21 +185,24 @@ namespace FossPDF.Elements.Text.Items
             return isFirstElementInLine ? (endIndex, endIndex + 1) : null;
         }
 
-        public List<uint>? GetGlyphCodepoints()
+        /// <summary>
+        /// Returns the IDs of all glyphs this span used, for font subsetting.
+        /// Note: these are glyph IDs, not Unicode code points.
+        /// </summary>
+        public virtual IReadOnlyCollection<uint>? GetGlyphCodepoints(DocumentSpecificFontManager fontManager)
         {
-            if (TextShapingResult == null)
-            {
+            if (UsedGlyphs.Count == 0)
                 return null;
-            }
 
-            var result = new List<uint>();
-            for (var i = 0; i < TextShapingResult.Length; i++)
-            {
-                var glyph = TextShapingResult[i];
-                result.Add(glyph.Codepoint);
-            }
+            return UsedGlyphs;
+        }
 
-            return result;
+        protected void AddGlyphsUsedBy(string text, DocumentSpecificFontManager fontManager)
+        {
+            var result = fontManager.ToTextShaper(Style).Shape(text);
+
+            for (var i = 0; i < result.Length; i++)
+                UsedGlyphs.Add(result[i].Codepoint);
         }
 
         public virtual void Draw(TextDrawingRequest request)
@@ -189,7 +213,7 @@ namespace FossPDF.Elements.Text.Items
 
             // if we're here post-subset, we need to re-shape the text because the glyph IDs will have changed
             var textShaper = request.PageContext.FontManager.ToTextShaper(Style);
-            TextShapingResult ??= textShaper.Shape(Text);
+            TextShapingResult ??= Shape(textShaper);
 
             var textDrawingCommand = TextShapingResult.PositionText(request.StartIndex, request.EndIndex, Style);
 

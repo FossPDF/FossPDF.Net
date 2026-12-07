@@ -28,7 +28,7 @@ namespace FossPDF.Drawing
 
         public void ClearCacheReadyForSubsets()
         {
-            foreach (var disposable in SafeToDisposeAtSubsetTime)
+            while (SafeToDisposeAtSubsetTime.TryTake(out var disposable))
             {
                 disposable.Dispose();
             }
@@ -62,6 +62,8 @@ namespace FossPDF.Drawing
                 fontStyleSet.Add(typeface);
             }
         }
+
+        internal bool HasSubsetCallback => SubsetCallback != null;
 
         internal void FireSubsetCallback(IEnumerable<FontToBeSubset> input)
         {

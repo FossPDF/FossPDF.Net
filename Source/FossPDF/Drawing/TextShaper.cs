@@ -74,11 +74,14 @@ namespace FossPDF.Drawing
 
                 // letter spacing should be applied between glyph clusters, not between individual glyphs,
                 // different cluster id indicates the end of the glyph cluster
+                var spacingBefore = 0f;
+
                 if (lastCluster != glyphInfos[i].Cluster)
                 {
                     isFirstGlyphCluster = false;
                     lastCluster = glyphInfos[i].Cluster;
                     xOffset += letterSpacing;
+                    spacingBefore = letterSpacing;
                 }
 
                 glyphs[i] = new ShapedGlyph
@@ -87,6 +90,7 @@ namespace FossPDF.Drawing
                     Position = new SKPoint(xOffset + glyphPositions[i].XOffset * scaleX,
                         yOffset - glyphPositions[i].YOffset * scaleY),
                     Width = glyphPositions[i].XAdvance * scaleX,
+                    SpacingBefore = spacingBefore,
                     LBearing = lBearing,
                     RBearing = rBearing,
                 };
@@ -130,6 +134,11 @@ namespace FossPDF.Drawing
         public ushort Codepoint;
         public SKPoint Position;
         public float Width;
+
+        /// <summary>
+        /// Letter spacing inserted between the previous glyph (in buffer order) and this one.
+        /// </summary>
+        public float SpacingBefore;
         public float? RBearing { get; set; }
         public float? LBearing { get; set; }
     }
@@ -240,11 +249,10 @@ namespace FossPDF.Drawing
 
 
 
-            var sum = 0f;
-            for (var i = startIndex; i <= endIndex; i++)
-            {
-                sum += this[i].Width;
-            }
+            var sum = this[startIndex].Width;
+
+            for (var i = startIndex + 1; i <= endIndex; i++)
+                sum += this[i].Width + SpacingBetween(i - 1, i);
 
             return new WidthResult
             {
@@ -252,6 +260,18 @@ namespace FossPDF.Drawing
                 FirstGlyphBearing = start.LBearing ?? 0,
                 LastGlyphBearing = end.RBearing ?? 0
             };
+        }
+
+        /// <summary>
+        /// Letter spacing between two neighbouring glyphs, given by their logical indexes.
+        /// </summary>
+        private float SpacingBetween(int previousIndex, int index)
+        {
+            // spacing is stored on the later glyph in buffer order,
+            // which for right-to-left text is the logically earlier one
+            return Direction == Direction.LeftToRight
+                ? this[index].SpacingBefore
+                : this[previousIndex].SpacingBefore;
         }
 
         public DrawTextCommand? PositionText(int startIndex, int endIndex, TextStyle textStyle)
@@ -262,9 +282,11 @@ namespace FossPDF.Drawing
             if (startIndex > endIndex)
                 return null;
 
-            // renormalise the fuckers
-            var minX = Glyphs[startIndex..(endIndex + 1)]
-                .Min(g => g.Position.X);
+            // make the run start at X=0; use the indexer, so right-to-left text picks the same glyphs as drawn below
+            var minX = float.MaxValue;
+
+            for (var i = startIndex; i <= endIndex; i++)
+                minX = Math.Min(minX, this[i].Position.X);
 
 
             using var skTextBlobBuilder = new SKTextBlobBuilder();
@@ -303,12 +325,8 @@ namespace FossPDF.Drawing
 
         IEnumerator<ShapedGlyph> IEnumerable<ShapedGlyph>.GetEnumerator()
         {
-            var startingIndex = 0;
-            var endingIndex = Glyphs.Length - 1;
-            for (int i = 0; i < endingIndex; i++)
-            {
-                yield return this[startingIndex + i];
-            }
+            for (var i = 0; i < Glyphs.Length; i++)
+                yield return this[i];
         }
 
         public IEnumerator GetEnumerator()
