@@ -1,4 +1,4 @@
-﻿using FossPDF.Drawing;
+using FossPDF.Drawing;
 
 namespace FossPDF.FontSubset.Glue;
 
@@ -7,28 +7,22 @@ public static class BuiltInFontSubsetting
     public static Action<DocumentSpecificFontManager, IEnumerable<FontToBeSubset>> Callback =>
         (fontManager, subsets) =>
         {
-            var newFonts = new List<byte[]>(subsets.Count());
-            var tasks = subsets.Select(fontToBeSubset => Task.Run(() =>
-            {
-                var subset = fontToBeSubset.Glyphs;
-                var builder = new FontSubsetBuilder();
-                builder.AddGlyphs(subset);
-                builder.SetFont(fontToBeSubset.ShaperFont);
+            // each task returns its own result, so no collection is shared between threads
+            var tasks = subsets
+                .Select(fontToBeSubset => Task.Run(() => new FontSubsetBuilder()
+                    .SetFont(fontToBeSubset.ShaperFont)
+                    .AddGlyphs(fontToBeSubset.Glyphs)
+                    .Build()))
+                .ToArray();
 
-                var bytes = builder.Build();
-                newFonts.Add(bytes);
-                return Task.CompletedTask;
-            }));
-            Task.WaitAll(tasks.ToArray());
+            var newFonts = Task.WhenAll(tasks).GetAwaiter().GetResult();
 
             fontManager.ClearCacheReadyForSubsets();
 
             foreach (var newFont in newFonts)
             {
-                using var ms = new MemoryStream(newFont);
-                fontManager.RegisterFont(ms);
+                using var stream = new MemoryStream(newFont);
+                fontManager.RegisterFont(stream);
             }
-
-            newFonts.Clear();
         };
 }

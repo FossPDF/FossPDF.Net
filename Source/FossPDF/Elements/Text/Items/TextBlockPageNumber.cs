@@ -1,4 +1,6 @@
 ﻿using System;
+using System.Collections.Generic;
+using FossPDF.Drawing;
 using FossPDF.Elements.Text.Calculation;
 using FossPDF.Infrastructure;
 
@@ -20,6 +22,13 @@ namespace FossPDF.Elements.Text.Items
         {
             UpdatePageNumberText(request.PageContext);
             base.Draw(request);
+        }
+
+        public override IReadOnlyCollection<uint>? GetGlyphCodepoints(DocumentSpecificFontManager fontManager)
+        {
+            // page numbers may differ in the final pass (e.g. "of N" totals), so always keep all digits
+            AddGlyphsUsedBy("0123456789", fontManager);
+            return base.GetGlyphCodepoints(fontManager);
         }
 
         private void UpdatePageNumberText(IPageContext context)
