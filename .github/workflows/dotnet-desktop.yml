@@ -9,10 +9,14 @@ on:
   schedule:
     - cron: '3 0 * * 0'
 
+permissions:
+  contents: read
+
 jobs:
   main:
     runs-on: ${{ matrix.environment }}
     strategy:
+      fail-fast: false
       matrix:
         environment:
           - macos-latest
@@ -22,29 +26,35 @@ jobs:
       DOTNET_NOLOGO: 1
       DOTNET_CLI_TELEMETRY_OPTOUT: 1
       NUGET_PACKAGES: ${{ github.workspace }}/.nuget/packages
-      UNIT_TEST_PROJECT: QuestPDF.UnitTests/QuestPDF.UnitTests.csproj
 
     steps:
-      - name: 📝 Fetch Sources 📝
-        uses: actions/checkout@v2
+      - name: Fetch sources
+        uses: actions/checkout@v4
 
-      - name: ⚙ Setup .NET 6.0 SDK ⚙
-        uses: actions/setup-dotnet@v1
+      - name: Setup .NET SDKs
+        uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '6.0.x'
-          
-      - name: 🔄 Restore Nuget Packages 🔄
+          dotnet-version: |
+            8.0.x
+            10.0.x
+
+      - name: Restore NuGet packages
         shell: bash
         run: dotnet restore
         working-directory: ./Source
 
-      - name: 🛠 Build Solution 🛠
+      - name: Build solution
         shell: bash
         run: dotnet build -c Release --no-restore
         working-directory: ./Source
-        
+
+      - name: Run unit tests
+        shell: bash
+        run: dotnet test FossPDF.UnitTests/FossPDF.UnitTests.csproj -c Release --no-build
+        working-directory: ./Source
+
       - name: Upload build artifacts
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@v4
         if: ${{ matrix.environment == 'windows-latest' }}
         with:
           name: Build Package
