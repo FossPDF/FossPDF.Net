@@ -1,4 +1,4 @@
-using FossPDF.Drawing;
+﻿using FossPDF.Drawing;
 
 namespace FossPDF.FontSubset.Glue;
 
